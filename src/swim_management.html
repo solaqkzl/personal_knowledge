@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SWIM 服务管理界面</title>
+  <style>
+    body { font-family: Inter, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; background: #f5f7fb; }
+    .page { padding: 20px; }
+    .swim-app { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+    .swim-main-card, .message-panel { border: 1px solid #d9e3f0; border-radius: 10px; padding: 16px; background: #fff; }
+    .toolbar { display: flex; justify-content: space-between; align-items: start; gap: 12px; margin-bottom: 14px; }
+    .toolbar h2, .message-panel h3 { margin: 0; }
+    .toolbar p, .message-panel p { color: #607087; margin: 4px 0 0; }
+    .primary-btn { background: #0a66ff; color: #fff; border: none; border-radius: 6px; padding: 8px 14px; cursor: pointer; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; min-width: 960px; }
+    th, td { text-align: left; border-bottom: 1px solid #edf1f7; padding: 10px; vertical-align: top; }
+    .status-chip { border-radius: 999px; padding: 2px 8px; font-size: .85em; font-weight: 600; }
+    .status-正常 { background: #e8f7ee; color: #1f7a3f; }
+    .status-停用 { background: #f1f2f4; color: #6b7280; }
+    .status-草稿 { background: #fff7e6; color: #a16207; }
+    .status-异常 { background: #feeceb; color: #b42318; }
+    .actions { display: flex; gap: 8px; }
+    .actions button { border: 1px solid #d3d8e0; border-radius: 6px; background: #fff; padding: 4px 10px; cursor: pointer; }
+    .select-label { display: block; margin: 10px 0 6px; font-weight: 600; }
+    .message-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 8px; }
+    .message-list li { border: 1px solid #edf1f7; background: #fbfcff; border-radius: 8px; padding: 10px; }
+    dialog { border: none; border-radius: 12px; width: min(760px, 96vw); padding: 0; }
+    dialog::backdrop { background: rgba(0, 0, 0, .25); }
+    .service-form { padding: 18px; }
+    .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .field-grid label { display: flex; flex-direction: column; gap: 6px; font-size: .95em; }
+    .field-grid input, .field-grid select, #serviceFilter { border: 1px solid #d3d8e0; border-radius: 6px; padding: 8px; }
+    menu { display: flex; justify-content: end; gap: 8px; margin: 16px 0 0; padding: 0; }
+    @media (max-width: 1080px) { .swim-app { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <div class="swim-app">
+      <section class="swim-main-card">
+        <header class="toolbar">
+          <div>
+            <h2>SWIM 服务列表</h2>
+            <p>管理接入的外部 SWIM 与 API 服务。</p>
+          </div>
+          <button id="addServiceBtn" class="primary-btn">+ 新增 SWIM 服务</button>
+        </header>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>区域</th><th>名称</th><th>描述</th><th>版本</th><th>状态</th><th>创建时间</th><th>更新时间</th><th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="serviceTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <aside class="message-panel">
+        <div class="message-panel-header">
+          <h3>消息平台</h3>
+          <p>展示不同 SWIM 记录的未处理消息。</p>
+        </div>
+        <label class="select-label" for="serviceFilter">选择 SWIM 服务</label>
+        <select id="serviceFilter"></select>
+        <ul id="pendingMessages" class="message-list"></ul>
+      </aside>
+    </div>
+  </main>
+
+  <dialog id="serviceDialog">
+    <form id="serviceForm" method="dialog" class="service-form">
+      <h3 id="dialogTitle">新增 SWIM 服务</h3>
+      <div class="field-grid">
+        <label>区域<input required name="region" /></label>
+        <label>名称<input required name="name" /></label>
+        <label>描述<input name="description" /></label>
+        <label>状态<select required name="status"><option value="正常">正常</option><option value="停用">停用</option><option value="草稿">草稿</option><option value="异常">异常</option></select></label>
+        <label>R/R 接口<input name="rrApi" placeholder="https://..." /></label>
+        <label>P/S 接口<input name="psApi" placeholder="https://..." /></label>
+        <label>下载接口<input name="downloadApi" placeholder="https://..." /></label>
+        <label>账号<input name="account" /></label>
+        <label>密码<input type="password" name="password" /></label>
+        <label>证书配置<input name="certificate" placeholder="证书路径或标识" /></label>
+      </div>
+      <menu>
+        <button value="cancel" type="button" id="cancelBtn">取消</button>
+        <button value="confirm" class="primary-btn" type="submit">保存</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <script>
+    (() => {
+      const serviceTableBody = document.querySelector('#serviceTableBody');
+      const pendingMessages = document.querySelector('#pendingMessages');
+      const serviceFilter = document.querySelector('#serviceFilter');
+      const addServiceBtn = document.querySelector('#addServiceBtn');
+      const serviceDialog = document.querySelector('#serviceDialog');
+      const serviceForm = document.querySelector('#serviceForm');
+      const cancelBtn = document.querySelector('#cancelBtn');
+      const dialogTitle = document.querySelector('#dialogTitle');
+      let editingId = null;
+
+      const services = [
+        { id: crypto.randomUUID(), region: '华北', name: '北京 SWIM Hub', description: '对接华北区域航行情报与气象信息', version: 'v2.3.1', status: '正常', rrApi: 'https://bj-swim.example.com/rr', psApi: 'https://bj-swim.example.com/ps', downloadApi: 'https://bj-swim.example.com/download', account: 'bj_ops', password: '******', certificate: 'cert-bj-prod', createdAt: '2026-02-01 09:30', updatedAt: '2026-02-12 11:18', messages: [{ id: 1, text: 'AIXM 同步延迟 2 分钟', time: '11:02' }, { id: 2, text: '新 NOTAM 数据待确认', time: '10:20' }] },
+        { id: crypto.randomUUID(), region: '华东', name: '上海 SWIM Edge', description: '承担 API 聚合与发布', version: 'v1.8.4', status: '草稿', rrApi: 'https://sh-swim.example.com/rr', psApi: 'https://sh-swim.example.com/ps', downloadApi: 'https://sh-swim.example.com/download', account: 'sh_dev', password: '******', certificate: 'cert-sh-stg', createdAt: '2026-02-06 14:05', updatedAt: '2026-02-10 18:40', messages: [{ id: 3, text: '接口权限审批未完成', time: '09:15' }] }
+      ];
+
+      const nowText = () => {
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      };
+
+      const renderServices = () => {
+        serviceTableBody.innerHTML = services.map((service) => `
+          <tr>
+            <td>${service.region}</td><td>${service.name}</td><td>${service.description || '-'}</td><td>${service.version || 'v1.0.0'}</td>
+            <td><span class="status-chip status-${service.status}">${service.status}</span></td><td>${service.createdAt}</td><td>${service.updatedAt}</td>
+            <td><div class="actions"><button type="button" data-action="edit" data-id="${service.id}">编辑</button><button type="button" data-action="delete" data-id="${service.id}">删除</button></div></td>
+          </tr>
+        `).join('');
+      };
+
+      const renderMessages = () => {
+        const active = services.find((s) => s.id === serviceFilter.value);
+        if (!active || active.messages.length === 0) {
+          pendingMessages.innerHTML = '<li>该 SWIM 服务暂无未处理消息。</li>';
+          return;
+        }
+        pendingMessages.innerHTML = active.messages.map((msg) => `<li><strong>${msg.time}</strong><br />${msg.text}</li>`).join('');
+      };
+
+      const renderFilter = () => {
+        serviceFilter.innerHTML = services.map((service) => `<option value="${service.id}">${service.name}（${service.region}）</option>`).join('');
+        if (services.length === 0) {
+          serviceFilter.innerHTML = '<option>暂无服务</option>';
+          pendingMessages.innerHTML = '<li>暂无未处理消息</li>';
+          return;
+        }
+        if (!services.find((s) => s.id === serviceFilter.value)) serviceFilter.value = services[0].id;
+        renderMessages();
+      };
+
+      const openCreateDialog = () => { editingId = null; dialogTitle.textContent = '新增 SWIM 服务'; serviceForm.reset(); serviceDialog.showModal(); };
+
+      const openEditDialog = (id) => {
+        const target = services.find((service) => service.id === id);
+        if (!target) return;
+        editingId = id;
+        dialogTitle.textContent = '编辑 SWIM 服务';
+        Object.entries(target).forEach(([key, value]) => {
+          const field = serviceForm.elements.namedItem(key);
+          if (field && typeof value === 'string') field.value = value;
+        });
+        serviceDialog.showModal();
+      };
+
+      serviceTableBody.addEventListener('click', (event) => {
+        const btn = event.target.closest('button');
+        if (!btn) return;
+        const id = btn.dataset.id;
+        const action = btn.dataset.action;
+        if (action === 'edit') return openEditDialog(id);
+        if (action === 'delete') {
+          if (!window.confirm('确认删除该 SWIM 服务记录吗？')) return;
+          const index = services.findIndex((service) => service.id === id);
+          if (index >= 0) { services.splice(index, 1); renderServices(); renderFilter(); }
+        }
+      });
+
+      serviceForm.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const payload = Object.fromEntries(new FormData(serviceForm).entries());
+        const timestamp = nowText();
+        if (editingId) {
+          const target = services.find((service) => service.id === editingId);
+          if (target) Object.assign(target, payload, { updatedAt: timestamp });
+        } else {
+          services.unshift({ id: crypto.randomUUID(), ...payload, version: 'v1.0.0', createdAt: timestamp, updatedAt: timestamp, messages: [] });
+        }
+        serviceDialog.close();
+        renderServices();
+        renderFilter();
+      });
+
+      addServiceBtn.addEventListener('click', openCreateDialog);
+      cancelBtn.addEventListener('click', () => serviceDialog.close());
+      serviceFilter.addEventListener('change', renderMessages);
+      renderServices();
+      renderFilter();
+    })();
+  </script>
+</body>
+</html>
